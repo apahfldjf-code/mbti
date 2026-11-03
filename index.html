@@ -166,6 +166,16 @@ footer.small{font-size:11px;color:var(--muted);text-align:center;margin-top:16px
 .admin input{width:64px;padding:4px;border:1px solid rgba(0,0,0,.15);border-radius:6px;text-align:center;font-family:inherit}
 .admin .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 
+/* ===== 방명록 (Google Sheet 연동) ===== */
+.gb-ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:98;padding:16px}
+.gb-ov.show{display:flex}
+.gb{background:#fff;border-radius:14px;padding:18px;width:min(420px,100%);max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);font-size:13px}
+.gb h3{margin:0 0 4px}
+.gb-field{margin-top:10px}
+.gb-field label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px}
+.gb-field input,.gb-field textarea{width:100%;padding:8px 10px;border:1px solid rgba(0,0,0,.15);border-radius:8px;font-family:inherit;font-size:13px;box-sizing:border-box;resize:vertical}
+.gb .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+
 /* ===== 모바일 ===== */
 @media(max-width:640px){
   body{padding:10px} main{gap:12px;margin-top:10px} .quiz-wrap{padding:12px}
@@ -221,6 +231,7 @@ footer.small{font-size:11px;color:var(--muted);text-align:center;margin-top:16px
           </button>
         </div>
         <div class="start-note">개인정보를 입력하지 않으며, 응답은 이 화면을 벗어나면 저장되지 않습니다.</div>
+        <button id="btnGuestbook" class="btn secondary sm" style="margin-top:14px">📝 방명록 남기기</button>
       </div>
 
       <div id="progressWrap" class="progress-wrap" style="display:none">
@@ -349,6 +360,31 @@ footer.small{font-size:11px;color:var(--muted);text-align:center;margin-top:16px
   </div>
 </div>
 
+<!-- 방명록: 시작 화면의 "방명록 남기기" 버튼으로 열림 -->
+<div class="gb-ov" id="gbOv">
+  <div class="gb">
+    <h3>방명록 남기기 <span class="hint">· 2026 여수세계섬박람회</span></h3>
+    <div class="gb-field">
+      <label for="gbName">이름(또는 닉네임) *</label>
+      <input id="gbName" type="text" maxlength="30" placeholder="예: 홍길동">
+    </div>
+    <div class="gb-field">
+      <label for="gbAffil">학교 / 소속 (선택)</label>
+      <input id="gbAffil" type="text" maxlength="40" placeholder="예: OO고등학교">
+    </div>
+    <div class="gb-field">
+      <label for="gbMsg">한 줄 소감 (선택)</label>
+      <textarea id="gbMsg" maxlength="200" rows="3" placeholder="체험 소감을 남겨주세요"></textarea>
+    </div>
+    <div class="hint" style="margin-top:4px">남겨주신 정보는 박람회 부스 운영 통계 목적으로만 사용되며, 이 화면을 벗어나면 기기에 저장되지 않습니다.</div>
+    <div id="gbStatus" style="font-size:12px;margin-top:6px;min-height:16px"></div>
+    <div class="row">
+      <button class="btn sm" id="gbSubmit">등록하기</button>
+      <button class="btn secondary sm" id="gbClose">닫기</button>
+    </div>
+  </div>
+</div>
+
 <script>
 /* ===== 0. 모드 설정 ===== */
 const CFG={
@@ -358,6 +394,11 @@ const CFG={
 let MODE='quick';
 const C=()=>CFG[MODE];
 const clamp=x=>Math.max(-1,Math.min(1,x));
+
+/* ===== 0-1. 방명록(Google Sheet) 연동 설정 =====
+   아래 URL을 Apps Script "웹 앱으로 배포" 후 나오는 .../exec 주소로 바꿔주세요.
+   (배포 시: 실행할 사용자=나, 액세스 권한=모든 사용자 로 설정해야 방문객 브라우저에서 전송됩니다) */
+const GUESTBOOK_URL = '여기에_배포한_웹앱_URL(.../exec)_붙여넣기';
 
 /* ===== B. 응답자 보정 상수 (E–I, S–N, T–F, J–P) =====
    양수 = 모집단이 E/S/T/J 쪽으로, 음수 = I/N/F/P 쪽으로 치우쳐 있음을 뜻함.
@@ -985,6 +1026,57 @@ let tapN=0,tapT=0;
 $('foot').addEventListener('click',()=>{const now=Date.now();tapN=now-tapT<1500?tapN+1:1;tapT=now;if(tapN>=5){tapN=0;openAdmin();}});
 document.addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='a'){e.preventDefault();openAdmin();}});
 
+/* ===== 10-1. 방명록 (Google Sheet 연동) =====
+   Apps Script 웹 앱(doPost)으로 한 방향 전송. 응답을 읽지 않는 mode:'no-cors' +
+   Content-Type:text/plain 조합을 쓰는 이유: application/json으로 보내면 브라우저가
+   사전 확인(OPTIONS preflight) 요청을 보내는데 Apps Script 웹 앱은 이를 처리하지 못해
+   요청 자체가 막힌다. text/plain은 "단순 요청"으로 분류되어 preflight 없이 바로
+   서버의 doPost까지 도달하므로, 시트에 값이 안 들어가는 가장 흔한 원인을 피할 수 있다. */
+let pendingMode=null; // 체험 버튼(빠른/정밀)을 누르면 방명록 작성을 먼저 띄우기 위해 선택된 모드를 잠깐 저장
+function openGuestbook(){
+  $('gbName').value='';$('gbAffil').value='';$('gbMsg').value='';
+  $('gbStatus').textContent='';$('gbStatus').style.color='var(--muted)';
+  $('gbOv').classList.add('show');
+}
+/* 체험 모드 버튼 클릭 시 호출: 방명록 모달을 먼저 띄우고, 모달이 닫히는 순간(제출 완료 또는 X로 건너뛰기) 해당 모드로 검사를 시작한다 */
+function openGuestbookGate(mode){ pendingMode=mode; openGuestbook(); }
+function closeGuestbook(){
+  $('gbOv').classList.remove('show');
+  if(pendingMode){ const m=pendingMode; pendingMode=null; startTest(m); }
+}
+async function submitGuestbook(){
+  const name=$('gbName').value.trim(),affil=$('gbAffil').value.trim(),msg=$('gbMsg').value.trim();
+  if(!name){alert('이름(또는 닉네임)을 입력해 주세요.');return;}
+  if(!GUESTBOOK_URL||GUESTBOOK_URL.indexOf('여기에_')===0){
+    $('gbStatus').style.color='var(--bad)';
+    $('gbStatus').textContent='아직 구글 시트 연동 주소(GUESTBOOK_URL)가 설정되지 않았습니다. 운영자에게 문의해 주세요.';
+    return;
+  }
+  const btn=$('gbSubmit');btn.disabled=true;const prevLabel=btn.textContent;btn.textContent='전송 중…';
+  const payload={
+    name, affil, msg,
+    mbti: lastResult?lastResult.t:'',
+    mode: pendingMode?CFG[pendingMode].label:(lastResult?CFG[lastResult.mode].label:'')
+  };
+  try{
+    await fetch(GUESTBOOK_URL,{
+      method:'POST',
+      mode:'no-cors',
+      headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify(payload)
+    });
+    $('gbStatus').style.color='var(--ok)';
+    $('gbStatus').textContent='방명록이 등록되었습니다. 감사합니다!';
+    setTimeout(closeGuestbook,1200);
+  }catch(e){
+    console.error(e);
+    $('gbStatus').style.color='var(--bad)';
+    $('gbStatus').textContent='전송에 실패했습니다. 네트워크 상태를 확인하고 다시 시도해 주세요.';
+  }finally{
+    btn.disabled=false;btn.textContent=prevLabel;
+  }
+}
+
 /* ===== 11. 초기화 · 이벤트 ===== */
 function restartAll(){
   clearTimeout(select._t);
@@ -997,12 +1089,15 @@ function restartAll(){
   $('previewJobs').innerHTML='<li>—</li>';$('previewMajors').innerHTML='<li>—</li>';
   window.scrollTo({top:0,behavior:'smooth'});
 }
-document.querySelectorAll('.mode-card').forEach(b=>b.onclick=()=>startTest(b.dataset.mode));
+document.querySelectorAll('.mode-card').forEach(b=>b.onclick=()=>openGuestbookGate(b.dataset.mode));
 $('btnPrev').onclick=prev;$('btnNext').onclick=()=>{clearTimeout(select._t);next(false);};
 $('btnSkip').onclick=()=>{answers[order[pos]]=null;next(true);};
 $('btnRetake').onclick=restartAll;
 $('btnUpgrade').onclick=()=>{restartAll();startTest('full');};
 $('btnDownload').onclick=downloadPDF;
+$('btnGuestbook').onclick=openGuestbook;
+$('gbClose').onclick=closeGuestbook;
+$('gbSubmit').onclick=submitGuestbook;
 document.querySelectorAll('[data-campus]').forEach(b=>b.onclick=()=>{deptCampus=b.dataset.campus;document.querySelectorAll('[data-campus]').forEach(x=>x.classList.toggle('on',x===b));renderDepts();});
 $('deptField').onchange=e=>{deptFieldSel=e.target.value;renderDepts();};
 $('btnMore').onclick=()=>{const base=CFG[lastResult.mode].rows;deptLimit=deptLimit>base?base:20;renderDepts();};
@@ -1014,6 +1109,7 @@ $('deptBody').onclick=e=>{
 };
 document.addEventListener('keydown',e=>{
   if($('adminOv').classList.contains('show'))return;
+  if($('gbOv').classList.contains('show'))return;
   if($('questionArea').style.display==='none')return;
   if(e.key>='1'&&e.key<='5')select(+e.key);
   else if(e.key==='ArrowRight'||e.key==='Enter'){clearTimeout(select._t);next(false);}
