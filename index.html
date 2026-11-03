@@ -207,7 +207,7 @@ footer.small{font-size:11px;color:var(--muted);text-align:center;margin-top:16px
     <div class="divider"></div>
     <div class="title-box">
       <h1>전남대학교 MBTI를 통한 학과 매칭</h1>
-      <div class="tag-row"><span class="tag">2026 여수세계섬박람회</span><a class="link" href="https://admission.jnu.ac.kr" target="_blank" rel="noopener">입학안내 ↗</a></div>
+     <div class="tag-row"><a class="link" href="https://admission.jnu.ac.kr" target="_blank" rel="noopener" style="font-size:14px;font-weight:900;color:#fff;background:var(--deep);padding:6px 16px;border-radius:999px;box-shadow:0 4px 12px rgba(91,63,160,.35);text-decoration:none;display:inline-block">입학안내 ↗</a></div>
       <div class="small">빠른 체험 24문항 · 정밀 검사 60문항 · 나에게 맞는 직업과 전남대 학과를 알아보세요</div>
     </div>
   </header>
@@ -368,17 +368,19 @@ footer.small{font-size:11px;color:var(--muted);text-align:center;margin-top:16px
       <label for="gbName">이름(또는 닉네임) *</label>
       <input id="gbName" type="text" maxlength="30" placeholder="예: 홍길동">
     </div>
-    <div class="gb-field">
-      <label for="gbAffil">학교 / 소속 (선택)</label>
-      <input id="gbAffil" type="text" maxlength="40" placeholder="예: OO고등학교">
-    </div>
-    <div class="gb-field">
-      <label for="gbMsg">한 줄 소감 (선택)</label>
-      <textarea id="gbMsg" maxlength="200" rows="3" placeholder="체험 소감을 남겨주세요"></textarea>
-    </div>
-    <div class="hint" style="margin-top:4px">남겨주신 정보는 박람회 부스 운영 통계 목적으로만 사용되며, 이 화면을 벗어나면 기기에 저장되지 않습니다.</div>
-    <div id="gbStatus" style="font-size:12px;margin-top:6px;min-height:16px"></div>
-    <div class="row">
+  <div class="gb-field">
+  <label for="gbAffil">학교 / 소속 (선택)</label>
+  <input id="gbAffil" type="text" maxlength="40" placeholder="예: OO고등학교">
+  </div>
+  <div class="gb-field" style="display:flex;align-items:flex-start;gap:8px;margin-top:14px">
+  <input type="checkbox" id="gbConsent" style="margin-top:3px;width:16px;height:16px;flex:0 0 auto;cursor:pointer">
+  <label for="gbConsent" style="font-size:11px;color:var(--muted);line-height:1.6;font-weight:400;cursor:pointer">
+    <b style="color:var(--text)">[필수] 개인정보 수집·이용 동의</b><br>
+    수집 항목: 이름(닉네임), 학교/소속 · 수집 목적: 방명록 작성 및 부스 운영 통계 · 보유 기간: 통계 집계 후 즉시 파기 · 동의하지 않으면 체험에 참여할 수 없습니다.
+  </label>
+</div>
+<div id="gbStatus" style="font-size:12px;margin-top:6px;min-height:16px"></div>
+
       <button class="btn sm" id="gbSubmit">등록하기</button>
       <button class="btn secondary sm" id="gbClose">닫기</button>
     </div>
@@ -398,7 +400,7 @@ const clamp=x=>Math.max(-1,Math.min(1,x));
 /* ===== 0-1. 방명록(Google Sheet) 연동 설정 =====
    아래 URL을 Apps Script "웹 앱으로 배포" 후 나오는 .../exec 주소로 바꿔주세요.
    (배포 시: 실행할 사용자=나, 액세스 권한=모든 사용자 로 설정해야 방문객 브라우저에서 전송됩니다) */
-const GUESTBOOK_URL = '여기에_배포한_웹앱_URL(.../exec)_붙여넣기';
+const GUESTBOOK_URL = 'https://script.google.com/macros/s/AKfycbzEbfxN5xOJSRtwk2uv9HupjxI5VGHFC3SEmxQ0CWb-G6pVwD6u1RKXSUJUd3ivvFWq/exec';
 
 /* ===== B. 응답자 보정 상수 (E–I, S–N, T–F, J–P) =====
    양수 = 모집단이 E/S/T/J 쪽으로, 음수 = I/N/F/P 쪽으로 치우쳐 있음을 뜻함.
@@ -1034,19 +1036,23 @@ document.addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerC
    서버의 doPost까지 도달하므로, 시트에 값이 안 들어가는 가장 흔한 원인을 피할 수 있다. */
 let pendingMode=null; // 체험 버튼(빠른/정밀)을 누르면 방명록 작성을 먼저 띄우기 위해 선택된 모드를 잠깐 저장
 function openGuestbook(){
-  $('gbName').value='';$('gbAffil').value='';$('gbMsg').value='';
+  $('gbName').value='';$('gbAffil').value='';
+  if($('gbConsent'))$('gbConsent').checked=false;
   $('gbStatus').textContent='';$('gbStatus').style.color='var(--muted)';
+  if($('gbClose'))$('gbClose').style.display=pendingMode?'none':'';
   $('gbOv').classList.add('show');
 }
-/* 체험 모드 버튼 클릭 시 호출: 방명록 모달을 먼저 띄우고, 모달이 닫히는 순간(제출 완료 또는 X로 건너뛰기) 해당 모드로 검사를 시작한다 */
+/* 체험 모드 버튼 클릭 시 호출: 방명록 작성이 필수이므로 모달을 먼저 띄우고, 닫기 버튼을 숨겨 건너뛸 수 없게 한다.
+   등록이 성공적으로 완료된 순간에만 모달이 닫히고 선택했던 모드로 검사가 시작된다. */
 function openGuestbookGate(mode){ pendingMode=mode; openGuestbook(); }
 function closeGuestbook(){
+  if(pendingMode){ alert('체험을 시작하려면 방명록을 작성하고 등록해 주세요.'); return; }
   $('gbOv').classList.remove('show');
-  if(pendingMode){ const m=pendingMode; pendingMode=null; startTest(m); }
 }
 async function submitGuestbook(){
-  const name=$('gbName').value.trim(),affil=$('gbAffil').value.trim(),msg=$('gbMsg').value.trim();
+  const name=$('gbName').value.trim(),affil=$('gbAffil').value.trim();
   if(!name){alert('이름(또는 닉네임)을 입력해 주세요.');return;}
+  if(!$('gbConsent')||!$('gbConsent').checked){alert('개인정보 수집·이용에 동의해야 방명록을 남길 수 있습니다.');return;}
   if(!GUESTBOOK_URL||GUESTBOOK_URL.indexOf('여기에_')===0){
     $('gbStatus').style.color='var(--bad)';
     $('gbStatus').textContent='아직 구글 시트 연동 주소(GUESTBOOK_URL)가 설정되지 않았습니다. 운영자에게 문의해 주세요.';
@@ -1054,7 +1060,8 @@ async function submitGuestbook(){
   }
   const btn=$('gbSubmit');btn.disabled=true;const prevLabel=btn.textContent;btn.textContent='전송 중…';
   const payload={
-    name, affil, msg,
+    name, affil,
+    consent:'Y',
     mbti: lastResult?lastResult.t:'',
     mode: pendingMode?CFG[pendingMode].label:(lastResult?CFG[lastResult.mode].label:'')
   };
@@ -1067,7 +1074,7 @@ async function submitGuestbook(){
     });
     $('gbStatus').style.color='var(--ok)';
     $('gbStatus').textContent='방명록이 등록되었습니다. 감사합니다!';
-    setTimeout(closeGuestbook,1200);
+    setTimeout(()=>{ $('gbOv').classList.remove('show'); if(pendingMode){ const m=pendingMode; pendingMode=null; startTest(m); } },1200);
   }catch(e){
     console.error(e);
     $('gbStatus').style.color='var(--bad)';
@@ -1095,7 +1102,7 @@ $('btnSkip').onclick=()=>{answers[order[pos]]=null;next(true);};
 $('btnRetake').onclick=restartAll;
 $('btnUpgrade').onclick=()=>{restartAll();startTest('full');};
 $('btnDownload').onclick=downloadPDF;
-$('btnGuestbook').onclick=openGuestbook;
+$('btnGuestbook').onclick=()=>{pendingMode=null;openGuestbook();};
 $('gbClose').onclick=closeGuestbook;
 $('gbSubmit').onclick=submitGuestbook;
 document.querySelectorAll('[data-campus]').forEach(b=>b.onclick=()=>{deptCampus=b.dataset.campus;document.querySelectorAll('[data-campus]').forEach(x=>x.classList.toggle('on',x===b));renderDepts();});
